@@ -33,6 +33,39 @@ PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 _DOCS_BASE = "https://hermes-agent.nousresearch.com/docs"
 
 
+_SETUP_CONFIG_BACKUP_KEEP = 5
+
+
+def _backup_setup_config(
+    config_path: Path, keep: int = _SETUP_CONFIG_BACKUP_KEEP
+) -> Optional[Path]:
+    """Create one setup snapshot and retain only the newest bounded set."""
+    if not config_path.exists():
+        return None
+    from datetime import datetime as _dt
+
+    backup_path = config_path.with_suffix(
+        f".yaml.bak.{_dt.now().strftime('%Y%m%d_%H%M%S')}"
+    )
+    try:
+        shutil.copy2(config_path, backup_path)
+    except OSError:
+        return None
+
+    pattern = f"{config_path.name}.bak.*"
+    backups = sorted(
+        config_path.parent.glob(pattern),
+        key=lambda path: path.name,
+        reverse=True,
+    )
+    for old_backup in backups[max(1, keep):]:
+        try:
+            old_backup.unlink()
+        except OSError as exc:
+            logger.debug("Failed to prune setup backup %s: %s", old_backup, exc)
+    return backup_path
+
+
 def _model_config_dict(config: Dict[str, Any]) -> Dict[str, Any]:
     current_model = config.get("model")
     if isinstance(current_model, dict):
@@ -2964,21 +2997,6 @@ def run_setup_wizard(args):
     config = load_config()
     hermes_home = get_hermes_home()
 
-    # Back up existing config before setup modifies it (#3522)
-    config_path = get_config_path()
-    if config_path.exists():
-        from datetime import datetime as _dt
-        _backup_path = config_path.with_suffix(
-            f".yaml.bak.{_dt.now().strftime('%Y%m%d_%H%M%S')}"
-        )
-        try:
-            import shutil
-            shutil.copy2(config_path, _backup_path)
-        except Exception:
-            _backup_path = None
-    else:
-        _backup_path = None
-
     # Detect non-interactive environments (headless SSH, Docker, CI/CD)
     non_interactive = getattr(args, 'non_interactive', False)
     if not non_interactive and not is_interactive_stdin():
@@ -2989,6 +3007,10 @@ def run_setup_wizard(args):
             "Running in a non-interactive environment (no TTY detected)."
         )
         return
+
+    # Back up existing config only when the interactive wizard will run.
+    config_path = get_config_path()
+    _backup_path = _backup_setup_config(config_path)
 
     # --portal: one-shot Nous Portal setup. Skips the rest of the wizard.
     if bool(getattr(args, "portal", False)):

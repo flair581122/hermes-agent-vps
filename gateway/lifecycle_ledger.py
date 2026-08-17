@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,6 +51,9 @@ logger = logging.getLogger(__name__)
 
 _LIFECYCLE_RELATIVE = ("state", "gateway.lifecycle.json")
 _EXIT_DIAG_RELATIVE = ("logs", "gateway-exit-diag.log")
+_DIAGNOSTIC_LOG_MAX_BYTES = 1024 * 1024
+_DIAGNOSTIC_LOG_BACKUP_COUNT = 3
+_diagnostic_log_rotation_lock = threading.Lock()
 
 # Heuristic OOM-suspicion thresholds applied to the last heartbeat's memory
 # sample.  Deliberately conservative: this only annotates the report with a
@@ -129,13 +133,40 @@ def _write_sentinel(payload: Dict[str, Any], home: Optional[Path]) -> None:
         logger.debug("Failed to write lifecycle sentinel", exc_info=True)
 
 
-def _append_exit_diag(record: Dict[str, Any], home: Optional[Path]) -> None:
+def rotate_diagnostic_log(
+    path: Path,
+    *,
+    max_bytes: int = _DIAGNOSTIC_LOG_MAX_BYTES,
+    backup_count: int = _DIAGNOSTIC_LOG_BACKUP_COUNT,
+) -> None:
+    """Rotate a diagnostic file before append when it reaches its size cap."""
+    if max_bytes <= 0 or backup_count <= 0:
+        return
+    try:
+        with _diagnostic_log_rotation_lock:
+            if not path.exists() or path.stat().st_size < max_bytes:
+                return
+            oldest = path.with_name(f"{path.name}.{backup_count}")
+            if oldest.exists():
+                oldest.unlink()
+            for generation in range(backup_count - 1, 0, -1):
+                source = path.with_name(f"{path.name}.{generation}")
+                target = path.with_name(f"{path.name}.{generation + 1}")
+                if source.exists():
+                    os.replace(source, target)
+            os.replace(path, path.with_name(f"{path.name}.1"))
+    except OSError:
+        logger.debug("Failed to rotate diagnostic log %s", path, exc_info=True)
+
+
+def append_exit_diag(record: Dict[str, Any], home: Optional[Path] = None) -> None:
     """Append a JSON line to gateway-exit-diag.log (same format as the CLI's
     ``_exit_diag`` records so existing tooling greps both)."""
     base = home if home is not None else _process_hermes_home()
     path = base.joinpath(*_EXIT_DIAG_RELATIVE)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        rotate_diagnostic_log(path)
         with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, default=str) + "\n")
     except OSError:
@@ -239,7 +270,7 @@ def record_startup(home: Optional[Path] = None) -> Optional[Dict[str, Any]]:
                 "pid": os.getpid(),
                 **evidence,
             }
-            _append_exit_diag(record, home)
+            append_exit_diag(record, home)
             logger.warning(
                 "Previous gateway life (pid=%s, started_at=%s) exited UNCLEANLY "
                 "(no exit path ran — SIGKILL / OOM / VM death). "

@@ -255,6 +255,45 @@ def _cancelled_tool_result(reason: str = "user interrupt") -> str:
     )
 
 
+def _tool_error_log_preview(
+    tool_name: str,
+    result: Any,
+    *,
+    verbose_logging: bool = False,
+) -> str:
+    """Return an error preview safe for persistent logs.
+
+    Memory failures can include every MEMORY.md/USER.md entry in the
+    actionable tool response. Keep that response intact for the agent while
+    withholding its private contents from logs, including verbose logs.
+    """
+    text = _multimodal_text_summary(result)
+    if tool_name == "memory":
+        reason = "failed"
+        current_entries: Any = None
+        try:
+            payload = json.loads(text)
+            if isinstance(payload, dict):
+                error = str(payload.get("error", "")).lower()
+                current_entries = payload.get("current_entries")
+                if "limit" in error or "full" in error or "make room" in error:
+                    reason = "capacity"
+                elif "no entry matched" in error:
+                    reason = "no_match"
+                elif "drift" in error or "outside hermes" in error:
+                    reason = "external_drift"
+                elif "approval" in error:
+                    reason = "approval"
+        except (TypeError, ValueError):
+            pass
+        entry_count = len(current_entries) if isinstance(current_entries, list) else 0
+        return (
+            f"memory operation {reason} (details withheld; "
+            f"current_entries={entry_count}; result_chars={len(text)})"
+        )
+    return text if verbose_logging else text[:200]
+
+
 def _emit_cancelled_terminal_post_tool_call(
     agent,
     *,
@@ -946,7 +985,12 @@ def execute_tool_calls_concurrent(agent, assistant_message, messages: list, effe
                 )
             is_error, _ = _detect_tool_failure(function_name, result)
             if is_error:
-                logger.info("tool %s failed (%.2fs): %s", function_name, duration, result[:200])
+                logger.info(
+                    "tool %s failed (%.2fs): %s",
+                    function_name,
+                    duration,
+                    _tool_error_log_preview(function_name, result),
+                )
             else:
                 logger.info("tool %s completed (%.2fs, %d chars)", function_name, duration, len(result))
             results[index] = (
@@ -1261,8 +1305,11 @@ def execute_tool_calls_concurrent(agent, assistant_message, messages: list, effe
                 )
 
             if is_error:
-                _err_text = _multimodal_text_summary(function_result)
-                result_preview = _err_text[:200] if len(_err_text) > 200 else _err_text
+                result_preview = _tool_error_log_preview(
+                    function_name,
+                    function_result,
+                    verbose_logging=agent.verbose_logging,
+                )
                 logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, result_preview)
 
             # Track file-mutation outcome for the turn-end verifier.
@@ -1996,7 +2043,16 @@ def execute_tool_calls_sequential(agent, assistant_message, messages: list, effe
                 function_result[:200] if len(function_result) > 200 else function_result
             )
         if _is_error_result:
-            logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, result_preview)
+            logger.warning(
+                "Tool %s returned error (%.2fs): %s",
+                function_name,
+                tool_duration,
+                _tool_error_log_preview(
+                    function_name,
+                    function_result,
+                    verbose_logging=agent.verbose_logging,
+                ),
+            )
         else:
             logger.info("tool %s completed (%.2fs, %d chars)", function_name, tool_duration, _result_len)
 

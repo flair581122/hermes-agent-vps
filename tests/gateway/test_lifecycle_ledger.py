@@ -22,6 +22,7 @@ from gateway.lifecycle_ledger import (
     mark_exited,
     read_prior_exit_label,
     record_startup,
+    rotate_diagnostic_log,
     sample_memory,
 )
 
@@ -60,6 +61,22 @@ def _exit_diag_records(home: Path) -> list[dict]:
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+
+
+def test_rotate_diagnostic_log_keeps_bounded_generations(tmp_path: Path) -> None:
+    path = tmp_path / "logs" / "gateway-exit-diag.log"
+    path.parent.mkdir(parents=True)
+    path.write_text("current", encoding="utf-8")
+    path.with_name(f"{path.name}.1").write_text("old-1", encoding="utf-8")
+    path.with_name(f"{path.name}.2").write_text("old-2", encoding="utf-8")
+    path.with_name(f"{path.name}.3").write_text("old-3", encoding="utf-8")
+
+    rotate_diagnostic_log(path, max_bytes=1, backup_count=3)
+
+    assert not path.exists()
+    assert path.with_name(f"{path.name}.1").read_text() == "current"
+    assert path.with_name(f"{path.name}.2").read_text() == "old-1"
+    assert path.with_name(f"{path.name}.3").read_text() == "old-2"
 
 
 # ---------------------------------------------------------------------------

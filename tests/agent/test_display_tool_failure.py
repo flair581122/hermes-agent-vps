@@ -14,6 +14,7 @@ from agent.display import (
     _ERROR_SUFFIX_MAX_LEN,
     get_cute_tool_message,
 )
+from agent.tool_executor import _tool_error_log_preview
 
 
 class TestTrimError:
@@ -74,6 +75,24 @@ class TestDetectToolFailureMemory:
         is_failure, suffix = _detect_tool_failure("memory", result)
         assert is_failure is True
         assert "invalid action" in suffix
+
+
+class TestMemoryErrorLogPreview:
+    """Persistent logs must not copy private memory entries."""
+
+    def test_entries_are_withheld_even_in_verbose_mode(self):
+        secret_entry = "private profile detail"
+        result = json.dumps({
+            "success": False,
+            "error": "No entry matched private text",
+            "current_entries": [secret_entry, "second private detail"],
+        })
+
+        preview = _tool_error_log_preview("memory", result, verbose_logging=True)
+
+        assert secret_entry not in preview
+        assert "no_match" in preview
+        assert "current_entries=2" in preview
 
 
 class TestDetectToolFailureStructured:

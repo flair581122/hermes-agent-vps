@@ -1687,8 +1687,12 @@ def init_agent(
                     user_char_limit=mem_config.get("user_char_limit", 1375),
                 )
                 agent._memory_store.load_from_disk()
-        except Exception:
-            pass  # Memory is optional -- don't break agent init
+        except Exception as _memory_init_error:
+            _ra().logger.warning(
+                "Persistent memory initialization failed (%s); continuing without "
+                "interrupting agent startup",
+                type(_memory_init_error).__name__,
+            )
     
 
 

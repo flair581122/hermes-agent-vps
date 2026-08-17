@@ -5019,10 +5019,6 @@ def run_gateway(verbose: int = 0, quiet: bool = False, replace: bool = False, fo
         if os.environ.get("HERMES_GATEWAY_EXIT_DIAG", "1") != "1":
             return
         try:
-            from hermes_constants import get_hermes_home as _ghh
-
-            log_dir = _ghh() / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
             ts = _dt.now(_tz.utc).isoformat()
             line = {
                 "ts": ts,
@@ -5032,10 +5028,9 @@ def run_gateway(verbose: int = 0, quiet: bool = False, replace: bool = False, fo
                 "platform": sys.platform,
                 **extra,
             }
-            import json as _json
+            from gateway.lifecycle_ledger import append_exit_diag
 
-            with open(log_dir / "gateway-exit-diag.log", "a", encoding="utf-8") as f:
-                f.write(_json.dumps(line, default=str) + "\n")
+            append_exit_diag(line)
         except Exception:
             pass  # never let the diagnostic itself crash the gateway
 

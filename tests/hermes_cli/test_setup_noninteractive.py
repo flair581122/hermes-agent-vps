@@ -32,6 +32,23 @@ def _make_chat_args(**overrides):
     )
 
 
+def test_setup_backup_retention_is_bounded(tmp_path):
+    from hermes_cli.setup import _backup_setup_config
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("model: {}\n", encoding="utf-8")
+    for index in range(7):
+        (tmp_path / f"config.yaml.bak.20260101_00000{index}").write_text(
+            str(index), encoding="utf-8"
+        )
+
+    backup = _backup_setup_config(config_path, keep=3)
+    backups = sorted(tmp_path.glob("config.yaml.bak.*"))
+
+    assert backup in backups
+    assert len(backups) == 3
+
+
 class TestNonInteractiveSetup:
     """Verify setup paths exit cleanly in headless/non-interactive environments."""
 
@@ -56,6 +73,7 @@ class TestNonInteractiveSetup:
         reloaded = load_config()
         assert reloaded["model"] == DEFAULT_CONFIG["model"]
         assert reloaded["agent"]["max_turns"] == DEFAULT_CONFIG["agent"]["max_turns"]
+        assert not list(tmp_path.glob("config.yaml.bak.*"))
         out = capsys.readouterr().out
         assert "Configuration reset to defaults." in out
 

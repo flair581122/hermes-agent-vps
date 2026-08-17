@@ -241,6 +241,13 @@ def spawn_async_diagnostic(
     )
 
     try:
+        from gateway.lifecycle_ledger import rotate_diagnostic_log
+
+        rotate_diagnostic_log(log_path)
+    except Exception:
+        pass
+
+    try:
         # Open the log file in append mode and let the subprocess inherit.
         # We use os.O_APPEND so concurrent diagnostics from rapid signals
         # don't trample each other.
